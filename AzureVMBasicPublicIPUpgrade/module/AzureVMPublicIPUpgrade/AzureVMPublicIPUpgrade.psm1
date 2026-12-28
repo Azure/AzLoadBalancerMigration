@@ -1,4 +1,23 @@
 
+Function Confirm-PublicIPRecoveryRecord {
+    # validates a row from a recovery file before it is used, so a modified file cannot redirect the upgrade to unrelated resources
+    param (
+        [Parameter(Mandatory = $true)] $RecoveryRecord,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]] $VMNicIds
+    )
+
+    If ($RecoveryRecord.publicIPID -notmatch '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/publicIPAddresses/[^/]+$') {
+        throw "Recovery file record has an invalid publicIPID '$($RecoveryRecord.publicIPID)'. Expected a Public IP Address resource ID."
+    }
+    If ($RecoveryRecord.ipConfigId -notmatch '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/networkInterfaces/[^/]+/ipConfigurations/[^/]+$') {
+        throw "Recovery file record has an invalid ipConfigId '$($RecoveryRecord.ipConfigId)'. Expected a Network Interface IP Configuration resource ID."
+    }
+    $nicId = ($RecoveryRecord.ipConfigId -split '/ipConfigurations/')[0]
+    If ($VMNicIds -notcontains $nicId) {
+        throw "Recovery file record ipConfigId '$($RecoveryRecord.ipConfigId)' belongs to a Network Interface that is not attached to VM '$($RecoveryRecord.VMId)'."
+    }
+}
+
 Function Start-VMPublicIPUpgrade {
     <#
     .SYNOPSIS
@@ -324,6 +343,11 @@ Function Start-VMPublicIPUpgrade {
             Add-LogEntry "Importing recovery file for VM '$($VM.Name)' from file '$($recoverFromFile)'"
 
             $recoveryInfo = Import-Csv -path $recoverFromFile | Where-Object { $_.VMId -eq $VM.Id }
+
+            Add-LogEntry "Validating recovery file records for VM '$($VM.Name)'..."
+            ForEach ($recoveryItem in $recoveryInfo) {
+                Confirm-PublicIPRecoveryRecord -RecoveryRecord $recoveryItem -VMNicIds @($VM.NetworkProfile.NetworkInterfaces.Id)
+            }
 
             Add-LogEntry "Building recovery objects for VM '$($VM.Name)' based on recovery file '$($recoverFromFile)'..."
             # rebuild migration objects from recovery to retry

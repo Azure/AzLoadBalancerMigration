@@ -2,6 +2,33 @@
 Import-Module ((Split-Path $PSScriptRoot -Parent) + "/Log/Log.psd1")
 Import-Module ((Split-Path $PSScriptRoot -Parent) + "/GetVmssFromBasicLoadBalancer/GetVmssFromBasicLoadBalancer.psd1")
 
+# integrity hashes are written alongside each JSON backup so that a modified or corrupted backup is not restored
+function _WriteBackupFileHash {
+    param (
+        [Parameter(Mandatory = $True)][string] $FilePath
+    )
+    (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash | Out-File -FilePath ($FilePath + '.sha256') -NoNewline
+}
+
+function _AssertBackupFileIntegrity {
+    param (
+        [Parameter(Mandatory = $True)][string] $FilePath,
+        [Parameter(Mandatory = $True)][string] $Caller
+    )
+    $hashFilePath = $FilePath + '.sha256'
+    if (!(Test-Path $hashFilePath)) {
+        log -Severity Warning -Message "[$Caller] No integrity hash file '$hashFilePath' was found for backup '$FilePath' (backups taken by earlier versions of this module do not have one). Ensure the backup file has not been modified before continuing."
+        return
+    }
+
+    $expectedHash = (Get-Content -Path $hashFilePath -Raw).Trim()
+    $actualHash = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash
+    if ($actualHash -ne $expectedHash) {
+        log -Severity Error -Message "[$Caller] Backup file '$FilePath' failed the integrity check: its SHA256 hash does not match '$hashFilePath'. The file may have been modified or corrupted and will not be restored." -terminateOnError
+    }
+    log -Message "[$Caller] Backup file '$FilePath' passed the integrity check"
+}
+
 function RestoreLoadBalancer {
     [CmdletBinding()]
     param (
@@ -13,18 +40,26 @@ function RestoreLoadBalancer {
         log -Severity "Error" -Message "[RestoreLoadBalancer] Unable to load the file $BasicLoadBalancerJsonFile. File not found or missing permission." -terminateOnError
     }
     log -Message "[RestoreLoadBalancer] Loading file $BasicLoadBalancerJsonFile"
+    _AssertBackupFileIntegrity -FilePath $BasicLoadBalancerJsonFile -Caller 'RestoreLoadBalancer'
     $BasicLoadBalancerJson = Get-Content $BasicLoadBalancerJsonFile
     try {
         $ErrorActionPreference = 'Stop'
         log -Message "[RestoreLoadBalancer] Deserializing backup to a object type [Microsoft.Azure.Commands.Network.Models.PSLoadBalancer]"
         $BasicLoadBalancer = [System.Text.Json.JsonSerializer]::Deserialize($BasicLoadBalancerJson, [Microsoft.Azure.Commands.Network.Models.PSLoadBalancer])
         log -Message "[RestoreLoadBalancer] Deserialization Completed"
-        return $BasicLoadBalancer
     }
     catch {
         $message = "[RestoreLoadBalancer] An error occured while deserializing backup from JSON File. Error: $_"
         log -Severity Error -Message $message -terminateOnError
     }
+
+    if ($BasicLoadBalancer.Id -notmatch '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/loadBalancers/[^/]+$') {
+        log -Severity Error -Message "[RestoreLoadBalancer] Backup file '$BasicLoadBalancerJsonFile' does not contain a valid load balancer resource ID: '$($BasicLoadBalancer.Id)'" -terminateOnError
+    }
+    if ($BasicLoadBalancer.Sku.Name -ne 'Basic') {
+        log -Severity Error -Message "[RestoreLoadBalancer] Backup file '$BasicLoadBalancerJsonFile' does not contain a Basic SKU load balancer (SKU: '$($BasicLoadBalancer.Sku.Name)')" -terminateOnError
+    }
+    return $BasicLoadBalancer
 }
 
 function RestoreVmss {
@@ -38,18 +73,23 @@ function RestoreVmss {
         log -Severity "Error" -Message "[RestoreVmss] Unable to load the file $VMSSJsonFile. File not found or missing permission." -terminateOnError
     }
     log -Message "[RestoreVmss] Loading file $VMSSJsonFile"
+    _AssertBackupFileIntegrity -FilePath $VMSSJsonFile -Caller 'RestoreVmss'
     $VMSSJson = Get-Content $VMSSJsonFile
     try {
         $ErrorActionPreference = 'Stop'
         log -Message "[RestoreVmss] Deserializing backup to a object type [Microsoft.Azure.Commands.Compute.Automation.Models.PSVirtualMachineScaleSet]"
         $vmss = [System.Text.Json.JsonSerializer]::Deserialize($VMSSJson, [Microsoft.Azure.Commands.Compute.Automation.Models.PSVirtualMachineScaleSet])
         log -Message "[RestoreVmss] Deserialization Completed"
-        return $vmss
     }
     catch {
         $message = "[RestoreVmss] An error occured while deserializing backup from JSON File. Error: $_"
         log -Severity Error -Message $message -terminateOnError
     }
+
+    if ($vmss.Id -notmatch '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Compute/virtualMachineScaleSets/[^/]+$') {
+        log -Severity Error -Message "[RestoreVmss] Backup file '$VMSSJsonFile' does not contain a valid virtual machine scale set resource ID: '$($vmss.Id)'" -terminateOnError
+    }
+    return $vmss
 }
 
 function BackupBasicLoadBalancer {
@@ -72,6 +112,7 @@ function BackupBasicLoadBalancer {
         #$options.IgnoreReadOnlyFields = $true # This is only available in PS 7
         $options.IgnoreReadOnlyProperties = $true
         [System.Text.Json.JsonSerializer]::Serialize($BasicLoadBalancer, [Microsoft.Azure.Commands.Network.Models.PSLoadBalancer], $options) | Out-File -FilePath $outputFilePath
+        _WriteBackupFileHash -FilePath $outputFilePath
         log -Message "[BackupBasicLoadBalancer] JSON backup Basic Load Balancer to file $outputFilePath Completed"
 
         # export ARM template of Basic LB for manual recovery scenarios
@@ -117,6 +158,7 @@ Function BackupVmss {
             $options.MaxDepth = 64
 
             [System.Text.Json.JsonSerializer]::Serialize($vmss, [Microsoft.Azure.Commands.Compute.Automation.Models.PSVirtualMachineScaleSet], $options) | Out-File -FilePath $outputFilePathVSS
+            _WriteBackupFileHash -FilePath $outputFilePathVSS
 
             $message = "[BackupVmss] JSON backup VMSS to file '$outputFilePathVSS' Completed"
             log -Message $message -Severity Information

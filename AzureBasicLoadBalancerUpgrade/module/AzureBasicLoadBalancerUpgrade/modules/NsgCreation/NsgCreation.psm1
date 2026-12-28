@@ -130,6 +130,14 @@ function _GetVMSSNSG {
     return $vmssHasNSG
 }
 
+function _ConvertToKqlStringLiteral {
+    param (
+        [Parameter(Mandatory = $True, Position = 0)][string] $Value
+    )
+    # escape backslashes and single quotes so values cannot break out of a single-quoted KQL string literal
+    "'" + ($Value -replace '\\', '\\' -replace "'", "\'") + "'"
+}
+
 function _GetVMNSG {
     param(
         [Parameter(Mandatory = $True)][Microsoft.Azure.Commands.Network.Models.PSLoadBalancer] $BasicLoadBalancer,
@@ -149,8 +157,8 @@ function _GetVMNSG {
     } | Select-Object -Unique
     
     $joinedIPConfigIDs = ($BasicLoadBalancer.BackendAddressPools.BackendIpConfigurations.id + $BasicLoadBalancer.inboundNatRules.BackendIpConfiguration.id  | ForEach-Object { 
-        if (![string]::IsNullOrEmpty($_)) {"'$_'" }}) -join ','
-    $joinedNicIDs = ($nicIDs | ForEach-Object { "'$_'" }) -join ','
+        if (![string]::IsNullOrEmpty($_)) { _ConvertToKqlStringLiteral $_ }}) -join ','
+    $joinedNicIDs = ($nicIDs | ForEach-Object { _ConvertToKqlStringLiteral $_ }) -join ','
 
     # NOTE: the resource graph data will lag behind ARM by a couple minutes, so creating resource and immediately 
     #   attempting migration (as in a test) will result in not ARG results. As a workaround, set the Environment Variable $env:LBMIG_WAIT_FOR_ARG = $true

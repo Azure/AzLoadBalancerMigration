@@ -1,4 +1,27 @@
 
+Function Confirm-AvSetPublicIPRecoveryRecord {
+    # validates a row from a recovery file before it is used, so a modified file cannot redirect the upgrade to unrelated resources
+    param (
+        [Parameter(Mandatory = $true)] $RecoveryRecord,
+        [Parameter(Mandatory = $true)] $VM,
+        [Parameter(Mandatory = $true)][string] $AvailabilitySetId
+    )
+
+    If ($VM.AvailabilitySetReference.Id -ne $AvailabilitySetId) {
+        throw "Recovery file record VMId '$($RecoveryRecord.VMId)' refers to VM '$($VM.Name)', which is not a member of availability set '$AvailabilitySetId'."
+    }
+    If ($RecoveryRecord.publicIPID -notmatch '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/publicIPAddresses/[^/]+$') {
+        throw "Recovery file record has an invalid publicIPID '$($RecoveryRecord.publicIPID)'. Expected a Public IP Address resource ID."
+    }
+    If ($RecoveryRecord.ipConfigId -notmatch '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/networkInterfaces/[^/]+/ipConfigurations/[^/]+$') {
+        throw "Recovery file record has an invalid ipConfigId '$($RecoveryRecord.ipConfigId)'. Expected a Network Interface IP Configuration resource ID."
+    }
+    $nicId = ($RecoveryRecord.ipConfigId -split '/ipConfigurations/')[0]
+    If (@($VM.NetworkProfile.NetworkInterfaces.Id) -notcontains $nicId) {
+        throw "Recovery file record ipConfigId '$($RecoveryRecord.ipConfigId)' belongs to a Network Interface that is not attached to VM '$($VM.Name)'."
+    }
+}
+
 Function Start-AzAvSetPublicIPUpgrade {
     <#
     .SYNOPSIS
@@ -360,6 +383,8 @@ Function Start-AzAvSetPublicIPUpgrade {
                     vmNICsById = @{}
                     publicIPIPConfigAssociations = @()
                 }
+                Confirm-AvSetPublicIPRecoveryRecord -RecoveryRecord $vmRecoveryItem -VM $VM.vmObject -AvailabilitySetId $AvSet.Id
+
                 # rebuild migration objects from recovery to retry
 
                 $vmRecoveryItem.ipConfigId | 
