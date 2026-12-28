@@ -12,7 +12,7 @@
     RootModule = 'AzureBasicLoadBalancerUpgrade'
 
     # Version number of this module.
-    ModuleVersion = '2.5.40'
+    ModuleVersion = '2.5.41'
 
     # Supported PSEditions
     # CompatiblePSEditions = @()
@@ -27,7 +27,7 @@
     CompanyName = 'Microsoft'
 
     # Copyright statement for this module
-    Copyright = '(c) 2025 Microsoft. All rights reserved.'
+    Copyright = '(c) 2026 Microsoft. All rights reserved.'
 
     # Description of the functionality provided by this module
     Description = 'This module will migrate a Basic SKU load balancer connected to a Virtual Machine Scaleset or Virtual Machines to a Standard SKU load balancer, preserving the existing configuration and functionality.'
@@ -107,7 +107,7 @@
             # IconUri = ''
 
             # ReleaseNotes of this module
-            ReleaseNotes = 'Simplify NAT Rule migration.'
+            ReleaseNotes = 'Address security action items.'
 
             # Prerelease string of this module
             # Prerelease = 'beta'
